@@ -1,5 +1,6 @@
 # 从文件读取得分并排序
 import matplotlib
+import os
 import pandas as pd
 import seaborn as sns
 from matplotlib import pyplot as plt
@@ -18,6 +19,7 @@ for i in range(len(names)):
 zhfont1 = matplotlib.font_manager.FontProperties(
     fname="MapleMonoNormalNL-NF-CN-Regular.ttf"
 )
+os.makedirs("benchmark", exist_ok=True)
 plt.figure(figsize=(12, 8))
 sns.barplot(x=names, y=scores, palette="Blues_d", width=0.8)  # 调整柱子宽度
 sns.despine()  # 去掉上面和右面的边框
@@ -36,7 +38,7 @@ for i, v in enumerate(scores):
         fontproperties=zhfont1,
     )
 plt.tight_layout()
-plt.savefig("benchmark\\benchmark.svg")
+plt.savefig(os.path.join("benchmark", "benchmark.svg"))
 plt.show()
 models = []
 for i in range(4):
@@ -68,7 +70,7 @@ for i in range(4):
         )
     plt.tight_layout()
     plt.xticks(fontsize=20)
-    plt.savefig(f"benchmark\\benchmark-measure{i+1}.svg")
+    plt.savefig(os.path.join("benchmark", f"benchmark-measure{i+1}.svg"))
     plt.show()
 for model in models:
     model_dict = {}
@@ -98,5 +100,5 @@ for model in models:
         )
     plt.tight_layout()
     plt.xticks(fontsize=24)
-    plt.savefig(f"benchmark\\benchmark-{model}.svg")
+    plt.savefig(os.path.join("benchmark", f"benchmark-{model}.svg"))
     plt.show()

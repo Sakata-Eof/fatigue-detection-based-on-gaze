@@ -13,7 +13,7 @@ outputPath = "output"
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 net = model.model()
 net = nn.DataParallel(net)
-state_dict = torch.load("checkpoint/Iter_10_AFF-Net.pt")
+state_dict = torch.load("checkpoint/Iter_10_AFF-Net.pt", map_location=device)
 net.load_state_dict(state_dict)
 net = net.module
 net.to(device)
@@ -42,7 +42,11 @@ def preprocess_image(img, target_size, flip=False):
 
 
 def GazeEstimationPerVideo(path):
-    file = open(os.path.join(path, "rects.txt"), "r")
+    rects_path = os.path.join(path, "rects.txt")
+    if not os.path.exists(rects_path):
+        print(f"rects.txt not found in {path}, skip.")
+        return
+    file = open(rects_path, "r")
     lines = file.readlines()
     for line in lines:
         frameCount = line.split(" ")[0]
@@ -56,22 +60,30 @@ def GazeEstimationPerVideo(path):
         ).astype(np.float32)
         rects = torch.from_numpy(rects).unsqueeze(0).to(device)
         # 图像预处理
-        face = cv2.imread(str(os.path.join(path, frameCount, "face.jpg")))
-        face = preprocess_image(face, target_size=(224, 224)).to(device)
-        left = cv2.imread(str(os.path.join(path, frameCount, "left.jpg")))
-        left = preprocess_image(left, target_size=(112, 112)).to(device)
-        right = cv2.imread(str(os.path.join(path, frameCount, "right.jpg")))
-        right = preprocess_image(right, target_size=(112, 112), flip=True).to(
-            device
-        )  # 右眼翻转
-        with torch.no_grad():
-            # 生成注视点坐标
-            gaze = net(left, right, face, rects)
-            gaze = gaze[0].cpu().numpy()
-        print(gaze)
-        outFile = open(os.path.join(outputPath, "gaze.txt"), "a")
-        # 保存格式：帧  注视点坐标x  注视点坐标y
-        outFile.write(" ".join([frameCount, str(gaze[0]), str(gaze[1])]) + "\n")
+        face_path = os.path.join(path, frameCount, "face.jpg")
+        left_path = os.path.join(path, frameCount, "left.jpg")
+        right_path = os.path.join(path, frameCount, "right.jpg")
+        face_img = cv2.imread(str(face_path))
+        left_img = cv2.imread(str(left_path))
+        right_img = cv2.imread(str(right_path))
+        if face_img is None or left_img is None or right_img is None:
+            print(f"skip frame {frameCount}: image missing")
+            continue
+        face = preprocess_image(face_img, target_size=(224, 224)).to(device)
+        left = preprocess_image(left_img, target_size=(112, 112)).to(device)
+        right = preprocess_image(right_img, target_size=(112, 112), flip=True).to(device)  # 右眼翻转
+        try:
+            with torch.no_grad():
+                # 生成注视点坐标
+                gaze = net(left, right, face, rects)
+                gaze = gaze[0].cpu().numpy()
+            print(gaze)
+            outFile = open(os.path.join(outputPath, "gaze.txt"), "a")
+            # 保存格式：帧  注视点坐标x  注视点坐标y
+            outFile.write(" ".join([frameCount, str(gaze[0]), str(gaze[1])]) + "\n")
+            outFile.close()
+        except Exception as e:
+            print(f"infer error at frame {frameCount}: {e}")
 
 
 if __name__ == "__main__":

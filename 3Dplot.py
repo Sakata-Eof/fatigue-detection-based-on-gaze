@@ -17,9 +17,18 @@ ax = fig.add_subplot(111, projection="3d")
 all_data = []
 
 # 遍历目录并加载数据
-for video_id in range(10):  # 假设视频序号为 0-9
+# 动态遍历存在的人员/视频文件夹
+def iter_person_dirs(root):
+    if not os.path.exists(root):
+        return []
+    for entry in sorted(os.listdir(root)):
+        full = os.path.join(root, entry)
+        if os.path.isdir(full):
+            yield entry
+
+for person_id in iter_person_dirs(data_path):
     for label in ["f", "nf"]:  # 'f' 和 'nf' 文件夹
-        folder_path = os.path.join(data_path, str(video_id), label)
+        folder_path = os.path.join(data_path, person_id, label)
         gaze_file_path = os.path.join(folder_path, "gaze.txt")
 
         if os.path.exists(gaze_file_path):
@@ -39,6 +48,9 @@ for video_id in range(10):  # 假设视频序号为 0-9
             all_data.append(data)
 
 # 合并所有数据
+if len(all_data) == 0:
+    raise SystemExit("No gaze data found under 'output/'. Run process.py first.")
+
 all_data = pd.concat(all_data, ignore_index=True)
 zhfont1 = matplotlib.font_manager.FontProperties(
     fname="MapleMonoNormalNL-NF-CN-Regular.ttf"
@@ -48,12 +60,12 @@ for label in ["f", "nf"]:
     # 选择数据
     if label == "f":
         label_data = all_data[all_data["label"] == "fatigue"]
-        label = "疲劳"
+        label_cn = "疲劳"
     else:
         label_data = all_data[all_data["label"] == "not fatigue"]
-        label = "不疲劳"
+        label_cn = "不疲劳"
     # 设置颜色：'f' 为红色，'nf' 为蓝色
-    color = "r" if label == "疲劳" else "b"
+    color = "r" if label == "f" else "b"
 
     # 绘制散点图
     ax.scatter(
@@ -61,7 +73,7 @@ for label in ["f", "nf"]:
         label_data["gaze_y"],
         label_data["frame"],
         c=color,
-        label=label,
+        label=label_cn,
         alpha=0.6,
         s=10,
     )

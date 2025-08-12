@@ -1,6 +1,7 @@
 import csv
 import logging
 import os
+import random
 
 import matplotlib
 import numpy as np
@@ -14,7 +15,7 @@ from lightgbm import LGBMClassifier
 from matplotlib import pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import classification_report, accuracy_score
-from sklearn.model_selection import train_test_split, GridSearchCV, KFold
+from sklearn.model_selection import train_test_split, GridSearchCV, KFold, GroupKFold, GroupShuffleSplit
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.svm import SVC
@@ -28,6 +29,16 @@ logging.basicConfig(
     filemode="w",
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
+
+def set_seed(seed: int = 42):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+set_seed(42)
 
 
 class GazeCNN(nn.Module):
@@ -62,6 +73,7 @@ class GazeCNN(nn.Module):
 # video_boundaries: 每个样本属于哪个视频的分段标识，与 X、y 长度一致
 def reshape_for_cnn(X, y, window_size=60, video_boundaries=None):
     X_seq, y_seq = [], []
+    groups_seq = []
     if video_boundaries is None:
         # 所有样本属于同一视频
         video_boundaries = [0] * len(X)
@@ -72,22 +84,27 @@ def reshape_for_cnn(X, y, window_size=60, video_boundaries=None):
             # 切分视频段
             segment_X = X[start:i]
             segment_y = y[start:i]
+            segment_group = current_video
             for j in range(len(segment_X) - window_size):
                 # 划分窗口
                 X_seq.append(segment_X[j : j + window_size])
                 y_seq.append(segment_y[j + window_size])
+                groups_seq.append(segment_group)
             current_video = video_boundaries[i]
             start = i
     # 最后一个视频段
     segment_X = X[start:]
     segment_y = y[start:]
+    segment_group = current_video
     for j in range(len(segment_X) - window_size):
         X_seq.append(segment_X[j : j + window_size])
         y_seq.append(segment_y[j + window_size])
+        groups_seq.append(segment_group)
     X_seq = np.array(X_seq)
     y_seq = np.array(y_seq)
     X_seq = np.transpose(X_seq, (0, 2, 1))  # shape: [B, C, T]
-    return X_seq, y_seq
+    groups_seq = np.array(groups_seq)
+    return X_seq, y_seq, groups_seq
 
 
 def train_cnn(
@@ -97,7 +114,7 @@ def train_cnn(
     video_boundaries=None,
     device="cuda" if torch.cuda.is_available() else "cpu",
 ):
-    X_seq, y_seq = reshape_for_cnn(X, y, window_size, video_boundaries)
+    X_seq, y_seq, _ = reshape_for_cnn(X, y, window_size, video_boundaries)
     X_train, X_test, y_train, y_test = train_test_split(
         X_seq, y_seq, test_size=0.5, random_state=42
     )
@@ -218,11 +235,11 @@ def train_cnn_kfold(
     device="cuda" if torch.cuda.is_available() else "cpu",
     n_splits=5,
 ):
-    X_seq, y_seq = reshape_for_cnn(X, y, window_size, video_boundaries)
-    kf = KFold(n_splits=n_splits, shuffle=True, random_state=42)
+    X_seq, y_seq, groups_seq = reshape_for_cnn(X, y, window_size, video_boundaries)
+    gkf = GroupKFold(n_splits=n_splits)
     acc_scores = []
 
-    for fold, (train_idx, val_idx) in enumerate(kf.split(X_seq)):
+    for fold, (train_idx, val_idx) in enumerate(gkf.split(X_seq, y_seq, groups_seq)):
         print(f"\nCNN Fold {fold + 1}/{n_splits}")
         # 划分数据
         X_train, X_val = X_seq[train_idx], X_seq[val_idx]
@@ -339,12 +356,12 @@ def train_cnn_kfold(
     return np.mean(acc_scores)
 
 
-def PreProcess(X, y, measure=0, standardize=True):
+def PreProcess(X, y, measure=0, standardize=False):
     """
     X: 数据集特征
     y: 标签
     measure: 预处理方式（0-不处理，1-相对位移，2-相对位移+上一点信息，3-速度、加速度+注视点坐标）
-    standardize: 是否标准化
+    standardize: 是否标准化（已弃用，统一在划分后再做）
     """
     df = pd.DataFrame(X, columns=["frame", "gaze_x", "gaze_y"])
     df["label"] = y
@@ -377,13 +394,9 @@ def PreProcess(X, y, measure=0, standardize=True):
         video_df = pd.DataFrame(video)
 
         if measure == 0:
-            features = video_df[["frame", "gaze_x", "gaze_y"]].values
+            # 移除绝对帧编号，避免引入伪相关
+            features = video_df[["gaze_x", "gaze_y"]].values
             labels = video_df["label"].values
-            if standardize:
-                scaler = MinMaxScaler()
-                features[:, 1:] = scaler.fit_transform(
-                    features[:, 1:]
-                )  # 除帧数以外的数据进行归一化
             processed_videos.append((features, labels))
 
         elif measure == 1:
@@ -395,9 +408,6 @@ def PreProcess(X, y, measure=0, standardize=True):
             )
             features = video_df[["frame_diff", "gaze_x_diff", "gaze_y_diff"]].values
             labels = video_df["label"].values
-            if standardize:
-                scaler = MinMaxScaler()
-                features = scaler.fit_transform(features)
             processed_videos.append((features, labels))
 
         elif measure == 2:
@@ -418,9 +428,6 @@ def PreProcess(X, y, measure=0, standardize=True):
                 ]
             ].values
             labels = video_df["label"].values
-            if standardize:
-                scaler = MinMaxScaler()
-                features = scaler.fit_transform(features)
             processed_videos.append((features, labels))
 
         elif measure == 3:
@@ -439,7 +446,6 @@ def PreProcess(X, y, measure=0, standardize=True):
             ).fillna(0)
             features = video_df[
                 [
-                    "frame",
                     "gaze_x",
                     "gaze_y",
                     "velocity_x",
@@ -449,9 +455,6 @@ def PreProcess(X, y, measure=0, standardize=True):
                 ]
             ].values
             labels = video_df["label"].values
-            if standardize:
-                scaler = MinMaxScaler()
-                features[:, 1:] = scaler.fit_transform(features[:, 1:])
             processed_videos.append((features, labels))
 
     all_features = np.vstack([features for features, _ in processed_videos])
@@ -489,13 +492,22 @@ if __name__ == "__main__":
     all_scores = []  # 用于存储所有模型在不同方法下的分数
     for i in range(4):  # 4种数据预处理方式
         X, y, video_boundaries = PreProcess(
-            dataF + dataNF, label, measure=i, standardize=True
+            dataF + dataNF, label, measure=i, standardize=False
         )  # 预处理， measure取0-3，
         # 0-不处理，1-相对位移，2-相对位移+上一点信息，3-速度、加速度+注视点坐标
 
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.5, random_state=42
-        )  # 测试集占0.5
+        # 基于视频分组的划分，避免相邻帧泄漏
+        gss = GroupShuffleSplit(test_size=0.5, random_state=42)
+        train_idx, test_idx = next(gss.split(X, y, groups=video_boundaries))
+        X_train, X_test = X[train_idx], X[test_idx]
+        y_train, y_test = y[train_idx], y[test_idx]
+        groups_train = np.array(video_boundaries)[train_idx]
+        groups_test = np.array(video_boundaries)[test_idx]
+
+        # 仅在训练集拟合归一化，再变换验证/测试
+        scaler = MinMaxScaler()
+        X_train = scaler.fit_transform(X_train)
+        X_test = scaler.transform(X_test)
 
         models = {
             "SVM": SVC(),
@@ -536,11 +548,13 @@ if __name__ == "__main__":
         model_scores = []
         for model_name, model in models.items():  # 对比不同模型
             logging.info(f"\nPerforming grid search for {model_name}...")
+            # 使用基于视频分组的交叉验证，避免泄漏
+            cv = GroupKFold(n_splits=5)
             grid_search = GridSearchCV(
-                model, param_grids[model_name], cv=5, scoring="f1", verbose=2
-            )  # 超参数调优，verbose=2 显示进度
+                model, param_grids[model_name], cv=cv, scoring="f1", verbose=2
+            )
 
-            grid_search.fit(X_train, y_train)
+            grid_search.fit(X_train, y_train, groups=groups_train)
 
             logging.info(
                 f"Best parameters for {model_name} in measure {i + 1}: {grid_search.best_params_}"
@@ -607,6 +621,7 @@ if __name__ == "__main__":
     zhfont1 = matplotlib.font_manager.FontProperties(
         fname="MapleMonoNormalNL-NF-CN-Regular.ttf"
     )
+    os.makedirs("benchmark", exist_ok=True)
     plt.figure(figsize=(12, 8))
     sns.barplot(x=names, y=scores, palette="Blues_d")
     plt.title("模型比对 - 不同方法下准确率", fontsize=16, fontproperties=zhfont1)
@@ -624,5 +639,5 @@ if __name__ == "__main__":
             fontproperties=zhfont1,
         )
     plt.tight_layout()
-    plt.savefig("benchmark\\benchmark.svg")
+    plt.savefig(os.path.join("benchmark", "benchmark.svg"))
     plt.show()
