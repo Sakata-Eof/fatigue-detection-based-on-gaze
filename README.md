@@ -35,4 +35,44 @@
 - 增加随机种子固定，结果更可复现。
 - `process.py` 更健壮：支持 CPU 推理、缺图/异常帧跳过。
 
+## 安装与环境配置
+
+推荐使用 Conda（优先解决 `dlib/face_recognition` 的依赖），也提供 Pip + Ubuntu 的备选方案。
+
+### 方式一：Conda（推荐）
+1) 安装 Mamba/Conda（任选其一）。
+2) 在项目根目录执行：
+```bash
+mamba env create -f environment.yml
+mamba activate gaze-fatigue
+```
+- 如需 GPU（CUDA），将 `environment.yml` 里的 `cpuonly` 删除，并按你 CUDA 版本添加 `cudatoolkit`，或参考 PyTorch 官方安装指引。
+
+### 方式二：Pip（Ubuntu/Debian 服务器）
+1) 系统依赖（构建 dlib/face_recognition 所需）：
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake pkg-config \
+  libopenblas-dev liblapack-dev libx11-dev libgtk-3-dev \
+  libboost-all-dev libssl-dev python3-dev
+```
+2) Python 依赖：
+```bash
+python3 -m pip install -U pip
+# CPU 版 PyTorch（如需 GPU 请参考 PyTorch 官网）
+python3 -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# 其余依赖
+python3 -m pip install -r requirements.txt
+```
+- 如果 `dlib` 从源码编译耗时或失败，建议改用 Conda；或尝试从 `conda-forge` 安装：
+```bash
+mamba install -c conda-forge dlib face_recognition
+```
+
+### 常见问题
+- dlib 编译失败：优先使用 Conda；确认已安装 `cmake`、`libopenblas-dev`、`liblapack-dev`、`python3-dev`。
+- OpenCV GUI 相关错误：本项目使用 `opencv-python-headless`，无需 GUI；若使用桌面环境可改为 `opencv-python`。
+- 字体渲染异常：项目内置 `MapleMonoNormalNL-NF-CN-Regular.ttf`，若仍有中文乱码，可在绘图代码中替换为系统可用字体。
+- CUDA 选择：请按 [PyTorch 官方指南](https://pytorch.org/get-started/locally/) 选择与你驱动匹配的 CUDA 版本。
+
 

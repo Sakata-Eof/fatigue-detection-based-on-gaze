@@ -1,0 +1,20 @@
+# Core Python dependencies for the project
+# Install torch/torchvision separately following the official instructions:
+#   CPU:    pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   CUDA:   see https://pytorch.org/get-started/locally/
+
+numpy>=1.24
+pandas>=2.0
+scikit-learn>=1.3
+seaborn>=0.12
+matplotlib>=3.7
+lightgbm>=4.0
+catboost>=1.2
+opencv-python-headless>=4.8
+# face_recognition depends on dlib; see README for system deps on Linux
+face-recognition>=1.3.0
+# Make dlib explicit so pip attempts to install a compatible wheel or build from source
+# Prefer installing via conda on Linux to avoid building from source
+# If build fails, follow README instructions
+# (conda-forge provides prebuilt dlib)
+dlib>=19.24.0
